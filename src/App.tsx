@@ -4,7 +4,9 @@ type F = "easy" | "vt" | "vf" | "alt" | "mc";
 type Mood = "happy" | "normal" | "sad";
 type C = { id: number; u: string; q: string; a: string; w: string[]; e: string; alt: [string, string, string[]]; vt: string; vf: string };
 type Item = { cid: number; f: F; k: number; retry: boolean; label: string; q: string; opts: string[]; a: string; hint: string };
-type Screen = "home" | "play" | "end";
+type Screen = "home" | "play" | "end" | "exam" | "examEnd";
+type ExamQ = { cid: number; u: string; q: string; opts: string[]; a: string; e: string };
+type ExamModal = "none" | "exit" | "blank";
 type Saved = { xp: number; mastery: Record<number, number>; misses: Record<number, number> };
 
 const PURPLE = "#8E5BFF";
@@ -108,6 +110,21 @@ function formFor(m: number): F {
   return Math.random() < 0.7 ? "mc" : "alt";
 }
 const REASK: Record<F, F> = { mc: "alt", alt: "mc", vt: "vf", vf: "vt", easy: "vt" };
+
+const EXAM_N = 20;
+const EXAM_XP = 20;
+// 20 preguntas: 4 por cada uno de los 5 temas, conceptos sin repetir, solo selección múltiple de 4 opciones (forma mc o alt).
+function buildExam(): ExamQ[] {
+  const out: ExamQ[] = [];
+  for (const t of TOPICS) {
+    const pool = shuffle(CONCEPTS.filter((c: C) => c.u === t.id)).slice(0, EXAM_N / TOPICS.length);
+    for (const c of pool) {
+      if (Math.random() < 0.5) out.push({ cid: c.id, u: c.u, q: c.q, opts: shuffle([c.a, ...c.w]), a: c.a, e: c.e });
+      else out.push({ cid: c.id, u: c.u, q: c.alt[0], opts: shuffle([c.alt[1], ...c.alt[2]]), a: c.alt[1], e: c.e });
+    }
+  }
+  return shuffle(out);
+}
 
 const STORE = "esp5-progreso-v1";
 function load(): Saved {
@@ -247,6 +264,11 @@ export default function App() {
   const [gained, setGained] = useState<number>(0);
   const [cheer, setCheer] = useState<string>("");
   const [missed, setMissed] = useState<number[]>([]);
+  const [exam, setExam] = useState<ExamQ[]>([]);
+  const [exIdx, setExIdx] = useState<number>(0);
+  const [exAns, setExAns] = useState<(string | null)[]>([]);
+  const [exModal, setExModal] = useState<ExamModal>("none");
+  const [showRight, setShowRight] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -257,6 +279,32 @@ export default function App() {
   }, [saved]);
 
   const m = (id: number): number => saved.mastery[id] || 0;
+
+  const startExam = () => {
+    const qs = buildExam();
+    setExam(qs);
+    setExIdx(0);
+    setExAns(qs.map(() => null));
+    setExModal("none");
+    setShowRight(false);
+    setScreen("exam");
+    window.scrollTo(0, 0);
+  };
+
+  const finishExam = () => {
+    const misses = { ...saved.misses };
+    const mastery = { ...saved.mastery };
+    exam.forEach((q: ExamQ, i: number) => {
+      if (exAns[i] !== q.a) {
+        misses[q.cid] = (misses[q.cid] || 0) + 1;
+        mastery[q.cid] = Math.max(0, (mastery[q.cid] || 0) - 1);
+      }
+    });
+    setSaved({ ...saved, xp: saved.xp + EXAM_XP, misses, mastery });
+    setExModal("none");
+    setScreen("examEnd");
+    window.scrollTo(0, 0);
+  };
 
   const start = (key: string, name: string) => {
     let pool = CONCEPTS;
@@ -388,6 +436,12 @@ export default function App() {
           <button className="esp-btn" style={bigBtn(PURPLE, PURPLE_D)} onClick={() => start("all", "Lección de todo")}>
             ¡EMPEZAR LECCIÓN!
           </button>
+          <div style={{ marginTop: 12 }}>
+            <button className="esp-btn" style={{ ...bigBtn("#FFC800", "#E0A800"), color: INK }} onClick={startExam}>
+              MODO EXAMEN
+            </button>
+            <div style={{ textAlign: "center", fontSize: 13, color: INK2, fontWeight: 700, marginTop: 6 }}>20 preguntas de selección múltiple</div>
+          </div>
           {weakCount > 0 && (
             <div style={{ marginTop: 12 }}>
               <button className="esp-btn" style={bigBtn("#FF7AC6", "#E05AA8")} onClick={() => start("weak", "Repasar errores")}>
@@ -438,7 +492,269 @@ export default function App() {
     );
   }
 
+  if (screen === "exam" || screen === "examEnd") {
+    const modal = (title: string, body: string, yes: string, no: string, onYes: () => void, onNo: () => void) => (
+      <div
+        role="dialog"
+        aria-modal="true"
+        style={{ position: "fixed", inset: 0, background: "rgba(60,42,85,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 10 }}
+      >
+        <div style={{ background: "#FFFFFF", borderRadius: 22, padding: "22px 18px", maxWidth: 380, width: "100%", textAlign: "center", border: "2px solid #E6DCFA", animation: "pop 200ms ease-out" }}>
+          <Mascot mood="normal" size={80} />
+          <div style={{ fontSize: 21, fontWeight: 900, color: INK, marginTop: 6 }}>{title}</div>
+          <div style={{ fontSize: 15, color: INK2, fontWeight: 700, marginTop: 6, lineHeight: "21px" }}>{body}</div>
+          <div style={{ height: 16 }} />
+          <button className="esp-btn" style={bigBtn(PURPLE, PURPLE_D)} onClick={onNo}>
+            {no}
+          </button>
+          <div style={{ height: 10 }} />
+          <button className="esp-btn" style={{ ...bigBtn("#FFFFFF", "#E2D9F0"), color: INK2, border: "2px solid #E2D9F0" }} onClick={onYes}>
+            {yes}
+          </button>
+        </div>
+      </div>
+    );
+
+    if (screen === "exam") {
+      const q = exam[exIdx];
+      if (!q) return <div style={page} />;
+      const sel = exAns[exIdx];
+      const last = exIdx === exam.length - 1;
+      const blank = exAns.filter((a: string | null) => a === null).length;
+      const pick = (o: string) => {
+        const a = exAns.slice();
+        a[exIdx] = o;
+        setExAns(a);
+      };
+      const go = (i: number) => {
+        setExIdx(i);
+        window.scrollTo(0, 0);
+      };
+      const trySubmit = () => {
+        if (blank > 0) setExModal("blank");
+        else finishExam();
+      };
+      const navBtn = (bg: string, dark: string, disabled: boolean) => ({
+        ...bigBtn(bg, dark),
+        fontSize: 16,
+        opacity: disabled ? 0.45 : 1,
+        cursor: disabled ? "default" : "pointer",
+      });
+      return (
+        <div style={{ ...page, paddingBottom: 40 }}>
+          {styles}
+          <div style={inner}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <button
+                onClick={() => setExModal("exit")}
+                aria-label="Salir del examen"
+                style={{ border: "none", background: "transparent", color: INK2, fontSize: 28, cursor: "pointer", padding: 0, fontFamily: font, lineHeight: 1 }}
+              >
+                ×
+              </button>
+              <div style={{ flex: 1, height: 16, borderRadius: 999, background: "#E6DCFA", overflow: "hidden" }}>
+                <div style={{ width: ((exIdx + 1) / exam.length) * 100 + "%", height: "100%", background: PURPLE, borderRadius: 999, transition: "width 400ms ease" }} />
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "14px 0 6px" }}>
+              <span style={{ fontWeight: 900, fontSize: 18, color: PURPLE }}>
+                Pregunta {exIdx + 1} de {exam.length}
+              </span>
+              <span style={{ fontWeight: 800, fontSize: 13, background: "#FFC800", color: INK, padding: "4px 10px", borderRadius: 999 }}>Modo examen</span>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 10, margin: "10px 0 16px" }}>
+              <div style={{ flexShrink: 0 }}>
+                <Mascot mood="normal" size={84} />
+              </div>
+              <div data-exam-q style={{ background: "#FFFFFF", border: "2px solid #E6DCFA", borderRadius: 18, padding: "12px 14px", fontSize: 20, fontWeight: 800, lineHeight: "27px", flex: 1 }}>
+                {q.q}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {q.opts.map((o: string) => {
+                const on = sel === o;
+                return (
+                  <button
+                    key={o}
+                    className="esp-btn"
+                    data-exam-opt
+                    onClick={() => pick(o)}
+                    aria-pressed={on}
+                    style={{
+                      width: "100%",
+                      padding: "14px 16px",
+                      borderRadius: 18,
+                      border: "2px solid " + (on ? PURPLE : "#E2D9F0"),
+                      borderBottom: "5px solid " + (on ? PURPLE_D : "#D2C6E6"),
+                      background: on ? "#EFE6FF" : "#FFFFFF",
+                      color: on ? PURPLE_D : INK,
+                      fontFamily: font,
+                      fontSize: 16,
+                      fontWeight: 700,
+                      textAlign: "left",
+                      lineHeight: "22px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {o}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "flex", gap: 12, marginTop: 22 }}>
+              <button
+                className="esp-btn"
+                disabled={exIdx === 0}
+                style={{ ...navBtn("#FFFFFF", "#D2C6E6", exIdx === 0), color: INK, border: "2px solid #E2D9F0", flex: 1 }}
+                onClick={() => exIdx > 0 && go(exIdx - 1)}
+              >
+                Anterior
+              </button>
+              {last ? (
+                <button className="esp-btn" style={{ ...navBtn(GREEN, GREEN_D, false), flex: 1.4 }} onClick={trySubmit}>
+                  Entregar examen
+                </button>
+              ) : (
+                <button className="esp-btn" style={{ ...navBtn(PURPLE, PURPLE_D, false), flex: 1 }} onClick={() => go(exIdx + 1)}>
+                  Siguiente
+                </button>
+              )}
+            </div>
+            <div style={{ textAlign: "center", fontSize: 13, color: INK2, fontWeight: 700, marginTop: 14 }}>
+              Respondidas: {exam.length - blank} de {exam.length}
+            </div>
+          </div>
+
+          {exModal === "exit" &&
+            modal(
+              "¿Salir del examen?",
+              "Si sales, se pierden tus respuestas de este examen.",
+              "Salir",
+              "Seguir en el examen",
+              () => {
+                setExModal("none");
+                setScreen("home");
+              },
+              () => setExModal("none"),
+            )}
+          {exModal === "blank" &&
+            modal(
+              blank === 1 ? "Tienes 1 pregunta sin responder" : "Tienes " + blank + " preguntas sin responder",
+              "Las preguntas sin responder cuentan como incorrectas. ¿Quieres entregar el examen?",
+              "Entregar de todos modos",
+              "Volver al examen",
+              finishExam,
+              () => setExModal("none"),
+            )}
+        </div>
+      );
+    }
+
+    const correct = exam.filter((q: ExamQ, i: number) => exAns[i] === q.a).length;
+    const grade = Math.round((correct / EXAM_N) * 100);
+    const msg = grade >= 90 ? "¡Excelente!" : grade >= 70 ? "¡Muy bien!" : grade >= 50 ? "¡Sigue practicando!" : "¡Vamos a repasar juntos!";
+    const good = grade >= 70;
+    const wrongIdx = exam.map((_q: ExamQ, i: number) => i).filter((i: number) => exAns[i] !== exam[i].a);
+    const rightIdx = exam.map((_q: ExamQ, i: number) => i).filter((i: number) => exAns[i] === exam[i].a);
+    const card = (i: number, ok: boolean) => {
+      const q = exam[i];
+      const t = TOPICS.find((x: { id: string }) => x.id === q.u) || TOPICS[0];
+      return (
+        <div key={i} data-review={ok ? "right" : "wrong"} style={{ background: "#FFFFFF", borderRadius: 18, padding: "12px 14px", border: "2px solid #E6DCFA", marginBottom: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 800, color: INK2, marginBottom: 4 }}>
+            <span>Pregunta {i + 1}</span>
+            <span style={{ color: t.dark }}>{t.name}</span>
+          </div>
+          <div style={{ fontWeight: 800, fontSize: 16, lineHeight: "22px" }}>{q.q}</div>
+          {ok ? (
+            <div style={{ marginTop: 6, fontWeight: 800, color: "#2F7A00" }}>✓ {q.a}</div>
+          ) : (
+            <div style={{ marginTop: 6 }}>
+              <div style={{ fontWeight: 800, color: "#D12A2A" }}>{exAns[i] === null ? "✗ Sin responder" : "✗ Tu respuesta: " + exAns[i]}</div>
+              <div style={{ fontWeight: 800, color: "#2F7A00", marginTop: 2 }}>✓ Respuesta correcta: {q.a}</div>
+              <div style={{ marginTop: 6, fontSize: 14, lineHeight: "20px", color: INK2 }}>{q.e}</div>
+            </div>
+          )}
+        </div>
+      );
+    };
+    return (
+      <div style={page}>
+        {styles}
+        {good && (
+          <div data-confetti style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
+            {Array.from({ length: 36 }).map((_x: unknown, i: number) => (
+              <span
+                key={i}
+                style={{
+                  position: "absolute",
+                  top: -20,
+                  left: ((i * 37) % 100) + "%",
+                  width: 10,
+                  height: 14,
+                  borderRadius: 3,
+                  background: CONFETTI[i % CONFETTI.length],
+                  animation: "fall " + (1.6 + (i % 5) * 0.3) + "s ease-in " + (i % 7) * 0.15 + "s forwards",
+                }}
+              />
+            ))}
+          </div>
+        )}
+        <div style={{ ...inner, textAlign: "center" }}>
+          <div style={{ animation: "bob 2s ease-in-out infinite", display: "inline-block", marginTop: 10 }}>
+            <Mascot mood={good ? "happy" : "normal"} size={130} />
+          </div>
+          <div data-grade={grade} style={{ fontSize: 56, fontWeight: 900, color: good ? GREEN_D : grade >= 50 ? "#FF9600" : RED, lineHeight: 1.1, marginTop: 4 }}>
+            {grade}/100
+          </div>
+          <div style={{ fontSize: 26, fontWeight: 900, color: "#FFB000", marginTop: 4 }}>{msg}</div>
+          <div style={{ color: INK2, fontWeight: 800, marginTop: 6, fontSize: 17 }}>
+            Aciertos: {correct} de {EXAM_N}
+          </div>
+          <div style={{ color: INK2, fontWeight: 700, marginTop: 2, fontSize: 13 }}>+{EXAM_XP} XP por terminar el examen</div>
+
+          <div style={{ textAlign: "left", marginTop: 22 }}>
+            <div style={{ fontWeight: 900, color: PURPLE, fontSize: 20, marginBottom: 10 }}>Revisión</div>
+            {wrongIdx.length === 0 && <div style={{ fontWeight: 700, color: INK2, marginBottom: 10 }}>¡Todas correctas! 🎉</div>}
+            {wrongIdx.map((i: number) => card(i, false))}
+            {rightIdx.length > 0 && (
+              <button
+                className="esp-btn"
+                onClick={() => setShowRight(!showRight)}
+                style={{ ...bigBtn("#FFFFFF", "#D2C6E6"), color: PURPLE, border: "2px solid #E2D9F0", fontSize: 16, marginBottom: 10 }}
+              >
+                {showRight ? "Ocultar las que acerté" : "Ver las que acerté (" + rightIdx.length + ")"}
+              </button>
+            )}
+            {showRight && rightIdx.map((i: number) => card(i, true))}
+          </div>
+
+          <div style={{ height: 12 }} />
+          {wrongIdx.length > 0 && (
+            <>
+              <button className="esp-btn" style={bigBtn("#FF7AC6", "#E05AA8")} onClick={() => start("weak", "Repasar errores")}>
+                Repasar mis errores
+              </button>
+              <div style={{ height: 12 }} />
+            </>
+          )}
+          <button className="esp-btn" style={{ ...bigBtn("#FFC800", "#E0A800"), color: INK }} onClick={startExam}>
+            Nuevo examen
+          </button>
+          <div style={{ height: 12 }} />
+          <button className="esp-btn" style={bigBtn(PURPLE, PURPLE_D)} onClick={() => setScreen("home")}>
+            Inicio
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (screen === "end") {
+
     const total = right + wrong;
     const pct = total ? Math.round((right / total) * 100) : 0;
     return (
